@@ -18,18 +18,25 @@ A simple system information fetcher written in Rust.
 ## Modules
 
 - Weather
-  
-## Start 
+
+## Start
 
 Add config.fish kyuuriqstats to the end
+
+## Usage
+
+- `kyuuriqstats` — system info and weather
+- `kyuuriqstats --stats` — system info only
+- `kyuuriqstats --weather` — weather only
+- `kyuuriqstats --weather <city>` — weather for a specific city
+- `kyuuriqstats --set-location <city>` — save a default city
+- `kyuuriqstats --all` — system info and weather
 
 ## Requirements
 
 - Linux
 - Rust
-- pacman (for package count)
-- niri (for display information)
-- nvidia-smi (for NVIDIA GPU detection)
+- Internet connection (for the weather module)
 
 ## Build
 

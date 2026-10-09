@@ -1,3 +1,4 @@
+use crate::pad_center;
 use colored::Colorize;
 use serde::Deserialize;
 use std::error::Error;
@@ -33,6 +34,13 @@ struct CurrentWeather {
     weather_code: u8,
 }
 
+struct Weather {
+    location: String,
+    country: Option<String>,
+    temperature: f64,
+    condition: &'static str,
+}
+
 fn location_file() -> Result<PathBuf, Box<dyn Error>> {
     let home = std::env::var("HOME")?;
 
@@ -45,23 +53,49 @@ fn location_file() -> Result<PathBuf, Box<dyn Error>> {
     Ok(config_dir.join("location"))
 }
 
+fn detect_language(text: &str) -> &'static str {
+    if text.chars().any(|c| matches!(c, '\u{0400}'..='\u{04FF}')) {
+        "ru"
+    } else {
+        "en"
+    }
+}
+
+fn geocode(
+    client: &reqwest::blocking::Client,
+    city: &str,
+) -> Result<Location, Box<dyn Error>> {
+    let languages = if detect_language(city) == "ru" {
+        ["ru", "en"]
+    } else {
+        ["en", "ru"]
+    };
+
+    for language in languages {
+        let response = client
+            .get("https://geocoding-api.open-meteo.com/v1/search")
+            .query(&[
+                ("name", city),
+                ("count", "1"),
+                ("language", language),
+                ("format", "json"),
+            ])
+            .send()?
+            .error_for_status()?
+            .json::<GeocodingResponse>()?;
+
+        if let Some(location) = response.results.and_then(|results| results.into_iter().next()) {
+            return Ok(location);
+        }
+    }
+
+    Err(format!("City '{}' not found", city).into())
+}
+
 pub fn set_location(city: &str) -> Result<(), Box<dyn Error>> {
     let client = reqwest::blocking::Client::new();
 
-    let location: Location = client
-        .get("https://geocoding-api.open-meteo.com/v1/search")
-        .query(&[
-            ("name", city),
-            ("count", "1"),
-            ("language", "en"),
-            ("format", "json"),
-        ])
-        .send()?
-        .error_for_status()?
-        .json::<GeocodingResponse>()?
-        .results
-        .and_then(|mut results| results.pop())
-        .ok_or_else(|| format!("City '{}' not found", city))?;
+    let location = geocode(&client, city)?;
 
     let file = location_file()?;
 
@@ -72,43 +106,44 @@ pub fn set_location(city: &str) -> Result<(), Box<dyn Error>> {
 
 pub fn print_weather(city: &str) {
     match get_weather(city) {
-        Ok((name, country, temperature, condition)) => {
-            let country = country.as_deref().unwrap_or("Unknown");
+        Ok(weather) => {
+            let country = weather.country.as_deref().unwrap_or("Unknown");
+            let temperature = format!("{:.1}°C", weather.temperature);
 
-            println!("{}", "  ╭────────────╮".blue());
-            println!("{}", "  │  Weather   │".blue().bold());
+            let lines = [
+                weather.location.as_str(),
+                country,
+                temperature.as_str(),
+                weather.condition,
+            ];
 
+            let width = lines
+                .iter()
+                .map(|line| crate::display_width(line))
+                .max()
+                .unwrap_or(0)
+                .max(12);
+
+            let bar = "─".repeat(width);
+
+            println!("{}", format!("  ╭{}╮", bar).blue());
             println!(
-                "{}{}{}",
-                "  │".blue(),
-                format!("{:^12}", name).white().bold(),
-                "│".blue()
+                "{}",
+                format!("  │{}│", pad_center("Weather", width))
+                    .blue()
+                    .bold()
             );
 
-            println!(
-                "{}{}{}",
-                "  │".blue(),
-                format!("{:^12}", country).white().bold(),
-                "│".blue()
-            );
+            for line in lines {
+                println!(
+                    "{}{}{}",
+                    "  │".blue(),
+                    pad_center(line, width).white().bold(),
+                    "│".blue()
+                );
+            }
 
-            println!(
-                "{}{}{}",
-                "  │".blue(),
-                format!("{:^12}", format!("{:.1}°C", temperature))
-                    .white()
-                    .bold(),
-                "│".blue()
-            );
-
-            println!(
-                "{}{}{}",
-                "  │".blue(),
-                format!("{:^12}", condition).white().bold(),
-                "│".blue()
-            );
-
-            println!("{}", "  ╰────────────╯".blue());
+            println!("{}", format!("  ╰{}╯", bar).blue());
         }
 
         Err(error) => {
@@ -180,25 +215,10 @@ fn get_ip_location() -> Result<String, Box<dyn Error>> {
         .ok_or_else(|| "Could not determine city from IP".into())
 }
 
-fn get_weather(
-    city: &str,
-) -> Result<(String, Option<String>, f64, String), Box<dyn Error>> {
+fn get_weather(city: &str) -> Result<Weather, Box<dyn Error>> {
     let client = reqwest::blocking::Client::new();
 
-    let location: Location = client
-        .get("https://geocoding-api.open-meteo.com/v1/search")
-        .query(&[
-            ("name", city),
-            ("count", "1"),
-            ("language", "en"),
-            ("format", "json"),
-        ])
-        .send()?
-        .error_for_status()?
-        .json::<GeocodingResponse>()?
-        .results
-        .and_then(|mut results| results.pop())
-        .ok_or_else(|| format!("City '{}' not found", city))?;
+    let location = geocode(&client, city)?;
 
     let weather = client
         .get("https://api.open-meteo.com/v1/forecast")
@@ -215,14 +235,12 @@ fn get_weather(
         .error_for_status()?
         .json::<WeatherResponse>()?;
 
-    let condition = weather_condition(weather.current.weather_code);
-
-    Ok((
-        location.name,
-        location.country,
-        weather.current.temperature_2m,
-        condition.to_string(),
-    ))
+    Ok(Weather {
+        location: location.name,
+        country: location.country,
+        temperature: weather.current.temperature_2m,
+        condition: weather_condition(weather.current.weather_code),
+    })
 }
 
 fn weather_condition(code: u8) -> &'static str {

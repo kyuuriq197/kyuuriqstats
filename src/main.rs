@@ -4,6 +4,35 @@ use colored::*;
 use std::env;
 use std::path::Path;
 use sysinfo::System;
+use unicode_width::UnicodeWidthStr;
+
+pub(crate) fn display_width(text: &str) -> usize {
+    UnicodeWidthStr::width(text)
+}
+
+pub(crate) fn pad_right(text: &str, width: usize) -> String {
+    let current = display_width(text);
+
+    if current >= width {
+        text.to_string()
+    } else {
+        format!("{}{}", text, " ".repeat(width - current))
+    }
+}
+
+pub(crate) fn pad_center(text: &str, width: usize) -> String {
+    let current = display_width(text);
+
+    if current >= width {
+        return text.to_string();
+    }
+
+    let padding = width - current;
+    let left = padding / 2;
+    let right = padding - left;
+
+    format!("{}{}{}", " ".repeat(left), text, " ".repeat(right))
+}
 
 fn get_desktop_environment() -> String {
     let vars = [
@@ -33,9 +62,46 @@ fn get_shell() -> String {
         .to_string()
 }
 
+fn get_uptime() -> String {
+    let uptime = System::uptime();
+
+    let days = uptime / 86_400;
+    let hours = (uptime % 86_400) / 3_600;
+    let minutes = (uptime % 3_600) / 60;
+
+    if days > 0 {
+        format!("{}d {}h {}m", days, hours, minutes)
+    } else {
+        format!("{}h {}m", hours, minutes)
+    }
+}
+
 fn print_stats() {
-    let mut sys = System::new_all();
-    sys.refresh_all();
+    let os = System::name()
+        .unwrap_or("Unknown".into())
+        .replace("Linux", "");
+    let os = os.trim();
+
+    let rows = [
+        ("OS", os.to_string()),
+        ("Shell", get_shell()),
+        ("WM", get_desktop_environment()),
+        ("Uptime", get_uptime()),
+    ];
+
+    let label_width = rows
+        .iter()
+        .map(|(label, _)| display_width(label))
+        .max()
+        .unwrap_or(0);
+
+    let value_width = rows
+        .iter()
+        .map(|(_, value)| display_width(value))
+        .max()
+        .unwrap_or(0);
+
+    let bar = "─".repeat(label_width + value_width + 4);
 
     println!("{}", "     ╭──────╮".blue());
 
@@ -49,47 +115,20 @@ fn print_stats() {
 
     println!("{}", "     ╰──────╯".blue());
 
-    println!("{}", "╭────────────────╮".blue());
+    println!("{}", format!("╭{}╮", bar).blue());
 
-    println!(
-        "{} {}",
-        "│ OS     ".white().bold(),
-        format!(
-            "{:<5}  │",
-            System::name()
-                .unwrap_or("Unknown".into())
-                .replace("Linux", "")
-        )
-        .blue()
-        .bold()
-    );
+    for (label, value) in &rows {
+        println!(
+            "{}{}{}{}{}",
+            "│ ".blue(),
+            pad_right(label, label_width).white().bold(),
+            "  ".blue(),
+            pad_right(value, value_width).blue().bold(),
+            " │".blue()
+        );
+    }
 
-    println!(
-        "{} {}",
-        "│ Shell  ".white().bold(),
-        format!("{:<5}  │", get_shell()).blue().bold()
-    );
-
-    println!(
-        "{} {}",
-        "│ WM     ".white().bold(),
-        format!("{:<5}  │", get_desktop_environment())
-            .blue()
-            .bold()
-    );
-
-    let uptime = System::uptime();
-
-    let hours = uptime / 3600;
-    let minutes = (uptime % 3600) / 60;
-
-    println!(
-        "{} {}",
-        "│ Uptime ".white().bold(),
-        format!("{}h {}m  │", hours, minutes).blue().bold()
-    );
-
-    println!("{}", "╰────────────────╯".blue());
+    println!("{}", format!("╰{}╯", bar).blue());
 }
 
 fn print_usage() {
@@ -122,7 +161,7 @@ fn main() {
                 show_weather = true;
 
                 if args.len() > 2 {
-                    weather_city = Some(args[2].clone());
+                    weather_city = Some(args[2..].join(" "));
                 }
             }
 
