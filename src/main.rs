@@ -158,6 +158,35 @@ fn print_usage() {
 }
 
 fn main() {
+    run();
+
+    #[cfg(windows)]
+    wait_for_enter_if_standalone();
+}
+
+#[cfg(windows)]
+fn wait_for_enter_if_standalone() {
+    use std::io::{self, Write};
+    use windows_sys::Win32::System::Console::GetConsoleProcessList;
+
+    // When the exe is double-clicked in Explorer, it is the only process
+    // attached to its console and the window would close as soon as we exit.
+    // When started from cmd / PowerShell, the shell is attached too and keeps
+    // the window open on its own.
+    let mut processes = [0u32; 8];
+    let count = unsafe { GetConsoleProcessList(processes.as_mut_ptr(), processes.len() as u32) };
+
+    if count == 1 {
+        println!();
+        println!("{}", "Press Enter to exit...".bright_black());
+        let _ = io::stdout().flush();
+
+        let mut line = String::new();
+        let _ = io::stdin().read_line(&mut line);
+    }
+}
+
+fn run() {
     let args: Vec<String> = env::args().collect();
 
     let mut show_stats = true;

@@ -23,6 +23,8 @@ A simple system information fetcher written in Rust.
 
 Add `kyuuriqstats` to the end of your `config.fish` (or run it from any other shell / Windows Terminal).
 
+On Windows, double-clicking the `.exe` in Explorer keeps the window open (`Press Enter to exit...`) so the output can be read. When started from `cmd`, PowerShell or Windows Terminal it exits on its own as usual.
+
 ## Usage
 
 - `kyuuriqstats` — system info and weather

@@ -449,13 +449,14 @@ dependencies = [
 
 [[package]]
 name = "kyuuriqstats"
-version = "0.2.4"
+version = "0.2.5"
 dependencies = [
  "colored",
  "reqwest",
  "serde",
  "sysinfo",
  "unicode-width",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
