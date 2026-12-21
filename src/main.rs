@@ -49,17 +49,34 @@ fn get_desktop_environment() -> String {
         }
     }
 
-    "Unknown".to_string()
+    #[cfg(windows)]
+    let fallback = "DWM";
+
+    #[cfg(not(windows))]
+    let fallback = "Unknown";
+
+    fallback.to_string()
 }
 
 fn get_shell() -> String {
-    let shell = env::var("SHELL").unwrap_or_default();
+    let shell = env::var("SHELL")
+        .ok()
+        .filter(|value| !value.is_empty())
+        .or_else(|| env::var("COMSPEC").ok().filter(|value| !value.is_empty()));
 
-    Path::new(&shell)
-        .file_name()
-        .unwrap_or_default()
-        .to_string_lossy()
-        .to_string()
+    match shell {
+        Some(path) => Path::new(&path)
+            .file_stem()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_else(|| path.clone()),
+        None => "Unknown".to_string(),
+    }
+}
+
+fn clean_os_name(name: &str) -> &str {
+    let name = name.trim();
+    let name = name.strip_prefix("Linux ").unwrap_or(name);
+    name.strip_suffix(" Linux").unwrap_or(name).trim()
 }
 
 fn get_uptime() -> String {
@@ -77,10 +94,8 @@ fn get_uptime() -> String {
 }
 
 fn print_stats() {
-    let os = System::name()
-        .unwrap_or("Unknown".into())
-        .replace("Linux", "");
-    let os = os.trim();
+    let os = System::name().unwrap_or_else(|| "Unknown".to_string());
+    let os = clean_os_name(&os);
 
     let rows = [
         ("OS", os.to_string()),
@@ -186,11 +201,7 @@ fn main() {
                     }
 
                     Err(error) => {
-                        eprintln!(
-                            "{} {}",
-                            "Location error:".red().bold(),
-                            error
-                        );
+                        eprintln!("{} {}", "Location error:".red().bold(), error);
                     }
                 }
 
@@ -228,5 +239,42 @@ fn main() {
             Some(city) => weather::print_weather(&city),
             None => weather::print_weather_auto(),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn display_width_handles_cyrillic_and_wide_chars() {
+        assert_eq!(display_width("Moscow"), 6);
+        assert_eq!(display_width("Москва"), 6);
+        assert_eq!(display_width("東京"), 4);
+    }
+
+    #[test]
+    fn pad_right_aligns_to_width() {
+        assert_eq!(pad_right("abc", 6), "abc   ");
+        assert_eq!(pad_right("abcdef", 3), "abcdef");
+        assert_eq!(pad_right("天", 4), "天  ");
+    }
+
+    #[test]
+    fn pad_center_aligns_to_width() {
+        assert_eq!(pad_center("ab", 5), " ab  ");
+        assert_eq!(pad_center("abc", 6), " abc  ");
+        assert_eq!(pad_center("abcdef", 3), "abcdef");
+    }
+
+    #[test]
+    fn clean_os_name_strips_linux_word() {
+        assert_eq!(clean_os_name("Arch Linux"), "Arch");
+        assert_eq!(clean_os_name("Fedora Linux"), "Fedora");
+        assert_eq!(clean_os_name("Linux Mint"), "Mint");
+        assert_eq!(clean_os_name("Ubuntu"), "Ubuntu");
+        assert_eq!(clean_os_name("Windows"), "Windows");
+        assert_eq!(clean_os_name("Linux"), "Linux");
+        assert_eq!(clean_os_name("Debian GNU/Linux"), "Debian GNU/Linux");
     }
 }

@@ -4,6 +4,10 @@ use serde::Deserialize;
 use std::error::Error;
 use std::fs;
 use std::path::PathBuf;
+use std::time::Duration;
+
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 
 #[derive(Deserialize)]
 struct GeocodingResponse {
@@ -41,16 +45,41 @@ struct Weather {
     condition: &'static str,
 }
 
-fn location_file() -> Result<PathBuf, Box<dyn Error>> {
-    let home = std::env::var("HOME")?;
+fn config_dir() -> Result<PathBuf, Box<dyn Error>> {
+    if let Some(dir) = std::env::var_os("XDG_CONFIG_HOME").filter(|value| !value.is_empty()) {
+        return Ok(PathBuf::from(dir).join("kyuuriqstats"));
+    }
 
-    let config_dir = PathBuf::from(home)
-        .join(".config")
-        .join("kyuuriqstats");
+    #[cfg(windows)]
+    if let Some(dir) = std::env::var_os("APPDATA").filter(|value| !value.is_empty()) {
+        return Ok(PathBuf::from(dir).join("kyuuriqstats"));
+    }
+
+    for var in ["HOME", "USERPROFILE"] {
+        if let Some(home) = std::env::var_os(var).filter(|value| !value.is_empty()) {
+            return Ok(PathBuf::from(home).join(".config").join("kyuuriqstats"));
+        }
+    }
+
+    Err("Could not determine the config directory".into())
+}
+
+fn location_file() -> Result<PathBuf, Box<dyn Error>> {
+    let config_dir = config_dir()?;
 
     fs::create_dir_all(&config_dir)?;
 
     Ok(config_dir.join("location"))
+}
+
+fn http_client() -> Result<reqwest::blocking::Client, Box<dyn Error>> {
+    let client = reqwest::blocking::Client::builder()
+        .timeout(REQUEST_TIMEOUT)
+        .connect_timeout(CONNECT_TIMEOUT)
+        .user_agent(concat!("kyuuriqstats/", env!("CARGO_PKG_VERSION")))
+        .build()?;
+
+    Ok(client)
 }
 
 fn detect_language(text: &str) -> &'static str {
@@ -61,10 +90,7 @@ fn detect_language(text: &str) -> &'static str {
     }
 }
 
-fn geocode(
-    client: &reqwest::blocking::Client,
-    city: &str,
-) -> Result<Location, Box<dyn Error>> {
+fn geocode(client: &reqwest::blocking::Client, city: &str) -> Result<Location, Box<dyn Error>> {
     let languages = if detect_language(city) == "ru" {
         ["ru", "en"]
     } else {
@@ -84,7 +110,10 @@ fn geocode(
             .error_for_status()?
             .json::<GeocodingResponse>()?;
 
-        if let Some(location) = response.results.and_then(|results| results.into_iter().next()) {
+        if let Some(location) = response
+            .results
+            .and_then(|results| results.into_iter().next())
+        {
             return Ok(location);
         }
     }
@@ -93,7 +122,7 @@ fn geocode(
 }
 
 pub fn set_location(city: &str) -> Result<(), Box<dyn Error>> {
-    let client = reqwest::blocking::Client::new();
+    let client = http_client()?;
 
     let location = geocode(&client, city)?;
 
@@ -163,20 +192,18 @@ pub fn print_weather_auto() {
             print_weather(&city);
         }
 
-        Ok(None) => {
-            match get_ip_location() {
-                Ok(city) => print_weather(&city),
+        Ok(None) => match get_ip_location() {
+            Ok(city) => print_weather(&city),
 
-                Err(error) => {
-                    println!("{}", "   ╭──────────────╮".blue());
-                    println!("{}", "   │   Location   │".blue().bold());
-                    println!("{}", "   │    Error     │".red().bold());
-                    println!("{}", "   ╰──────────────╯".blue());
+            Err(error) => {
+                println!("{}", "   ╭──────────────╮".blue());
+                println!("{}", "   │   Location   │".blue().bold());
+                println!("{}", "   │    Error     │".red().bold());
+                println!("{}", "   ╰──────────────╯".blue());
 
-                    eprintln!("Location error: {}", error);
-                }
+                eprintln!("Location error: {}", error);
             }
-        }
+        },
 
         Err(error) => {
             eprintln!("Location file error: {}", error);
@@ -202,21 +229,33 @@ fn get_saved_location() -> Result<Option<String>, Box<dyn Error>> {
 }
 
 fn get_ip_location() -> Result<String, Box<dyn Error>> {
-    let client = reqwest::blocking::Client::new();
+    let client = http_client()?;
+    let endpoints = ["https://ipapi.co/json/", "https://ipinfo.io/json"];
+    let mut last_error: Option<Box<dyn Error>> = None;
 
-    let location = client
-        .get("https://ipapi.co/json/")
-        .send()?
-        .error_for_status()?
-        .json::<IpLocation>()?;
+    for url in endpoints {
+        let response = client
+            .get(url)
+            .send()
+            .and_then(reqwest::blocking::Response::error_for_status);
 
-    location
-        .city
-        .ok_or_else(|| "Could not determine city from IP".into())
+        match response {
+            Ok(response) => match response.json::<IpLocation>() {
+                Ok(location) => match location.city.filter(|city| !city.trim().is_empty()) {
+                    Some(city) => return Ok(city),
+                    None => last_error = Some("Could not determine city from IP".into()),
+                },
+                Err(error) => last_error = Some(Box::new(error)),
+            },
+            Err(error) => last_error = Some(Box::new(error)),
+        }
+    }
+
+    Err(last_error.unwrap_or_else(|| "Could not determine city from IP".into()))
 }
 
 fn get_weather(city: &str) -> Result<Weather, Box<dyn Error>> {
-    let client = reqwest::blocking::Client::new();
+    let client = http_client()?;
 
     let location = geocode(&client, city)?;
 
@@ -225,10 +264,7 @@ fn get_weather(city: &str) -> Result<Weather, Box<dyn Error>> {
         .query(&[
             ("latitude", location.latitude.to_string()),
             ("longitude", location.longitude.to_string()),
-            (
-                "current",
-                "temperature_2m,weather_code".to_string(),
-            ),
+            ("current", "temperature_2m,weather_code".to_string()),
             ("timezone", "auto".to_string()),
         ])
         .send()?
@@ -255,5 +291,35 @@ fn weather_condition(code: u8) -> &'static str {
         85 | 86 => "Snow",
         95 | 96 | 99 => "Storm",
         _ => "Unknown",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn weather_condition_maps_codes() {
+        assert_eq!(weather_condition(0), "Sunny");
+        assert_eq!(weather_condition(1), "Cloudy");
+        assert_eq!(weather_condition(3), "Cloudy");
+        assert_eq!(weather_condition(45), "Foggy");
+        assert_eq!(weather_condition(48), "Foggy");
+        assert_eq!(weather_condition(55), "Drizzle");
+        assert_eq!(weather_condition(63), "Rain");
+        assert_eq!(weather_condition(73), "Snow");
+        assert_eq!(weather_condition(81), "Rain");
+        assert_eq!(weather_condition(86), "Snow");
+        assert_eq!(weather_condition(95), "Storm");
+        assert_eq!(weather_condition(99), "Storm");
+        assert_eq!(weather_condition(42), "Unknown");
+    }
+
+    #[test]
+    fn detect_language_handles_cyrillic_and_latin() {
+        assert_eq!(detect_language("Москва"), "ru");
+        assert_eq!(detect_language("Люберцы"), "ru");
+        assert_eq!(detect_language("Moscow"), "en");
+        assert_eq!(detect_language("Tokyo"), "en");
     }
 }
