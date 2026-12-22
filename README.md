@@ -1,66 +1,61 @@
-<img width="317" height="559" alt="Screenshot from 2026-08-09 12-11-47" src="https://github.com/user-attachments/assets/046c339f-afda-4f6c-8f42-8ed08ad78062" />
-<img width="1105" height="559" alt="image" src="https://github.com/user-attachments/assets/c6b200ef-49c9-41c0-9ea1-27425b54015c" />
+# kyuuriqstats (`KQSS`)
 
+Консольная утилита для вывода системной информации и погоды. Python-порт (`kyuuriqstats.py`) работает без `pip`-зависимостей, рядом сохранена оригинальная версия на Rust.
 
-## Warning
+[![Python](https://img.shields.io/badge/python-3.8%2B-3776AB?style=flat-square)](https://www.python.org/)
+[![Rust](https://img.shields.io/badge/rust-cargo-DEA584?style=flat-square)](https://www.rust-lang.org/)
+[![License](https://img.shields.io/badge/license-MIT-22c55e?style=flat-square)](LICENSE)
 
-Stable releases / Pre-releases and beta versions are published only on GitHub.
+## Вывод
 
-# kyuuriqstats
+```text
+     ╭──────╮
+     │ KQSS │
+     ╰──────╯
+╭─────────────────╮
+│ OS      iOS     │
+│ Shell   a-Shell │
+│ WM      iOS     │
+│ Uptime  22h 10m │
+╰─────────────────╯
 
-A simple system information fetcher written in Rust.
+  ╭────────────╮
+  │  Weather   │
+  │  Helsinki  │
+  │  Finland   │
+  │   4.2°C    │
+  │   Cloudy   │
+  ╰────────────╯
+```
 
-## Features
+## Установка
 
-- OS
-- Window Manager / Desktop Environment
-- Shell
-- Uptime
+```sh
+curl -fsSL https://raw.githubusercontent.com/kyuuriq197/kyuuriqstats/main/install.sh | sh
+```
 
-## Modules
+- **a-Shell / a-Shell mini (iOS):** если `kyuuriqstats` не подхватывается, запускай `python3 ~/Documents/bin/kyuuriqstats` или добавь `~/Documents/bin` в `PATH`:
+  ```sh
+  echo 'export PATH="$HOME/Documents/bin:$PATH"' >> ~/.bashrc
+  ```
+- **Termux (Android):** сначала поставь `pkg install -y python curl`, затем запусти установщик выше.
 
-- Weather
+## Использование
 
-## Start
+| Команда | Описание |
+| :--- | :--- |
+| `kyuuriqstats` | Система и погода |
+| `kyuuriqstats --stats` | Только системная информация |
+| `kyuuriqstats --weather [city]` | Погода (авто или по городу) |
+| `kyuuriqstats --set-location <city>` | Сохранить город |
+| `kyuuriqstats --all` | Полный вывод |
 
-Add `kyuuriqstats` to the end of your `config.fish` (or run it from any other shell / Windows Terminal).
+## Rust-версия
 
-On Windows, double-clicking the `.exe` in Explorer keeps the window open (`Press Enter to exit...`) so the output can be read. When started from `cmd`, PowerShell or Windows Terminal it exits on its own as usual.
-
-## Usage
-
-- `kyuuriqstats` — system info and weather
-- `kyuuriqstats --stats` — system info only
-- `kyuuriqstats --weather` — weather only
-- `kyuuriqstats --weather <city>` — weather for a specific city
-- `kyuuriqstats --set-location <city>` — save a default city
-- `kyuuriqstats --all` — system info and weather
-- `kyuuriqstats --help` — show usage
-
-## Saved location
-
-The saved city is stored in the user config directory:
-
-- Linux: `$XDG_CONFIG_HOME/kyuuriqstats/location` (defaults to `~/.config/kyuuriqstats/location`)
-- Windows: `%APPDATA%\kyuuriqstats\location`
-- macOS: `~/.config/kyuuriqstats/location`
-
-If no city is saved, the location is detected by IP (ipapi.co, with ipinfo.io as a fallback).
-
-## Requirements
-
-- Linux, Windows or macOS
-- Rust 1.88+ (edition 2024)
-- Internet connection (for the weather module)
-
-## Build
-
+```sh
 cargo build --release
+```
 
-## Test
+## Лицензия
 
-cargo test
-
-## Run
-
-cargo run --release
+MIT
