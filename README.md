@@ -1,9 +1,9 @@
 # kyuuriqstats (`KQSS`)
 
-Консольная утилита для вывода системной информации и погоды. Python-порт (`kyuuriqstats.py`) работает без `pip`-зависимостей, рядом сохранена оригинальная версия на Rust.
+Консольная утилита для вывода системной информации и погоды. Готовые сборки лежат в GitHub Releases, рядом есть Python-порт (`kyuuriqstats.py`) без `pip`-зависимостей и исходники на Rust.
 
+[![Releases](https://img.shields.io/github/v/release/kyuuriq197/kyuuriqstats?style=flat-square)](https://github.com/kyuuriq197/kyuuriqstats/releases)
 [![Python](https://img.shields.io/badge/python-3.8%2B-3776AB?style=flat-square)](https://www.python.org/)
-[![Rust](https://img.shields.io/badge/rust-cargo-DEA584?style=flat-square)](https://www.rust-lang.org/)
 [![License](https://img.shields.io/badge/license-MIT-22c55e?style=flat-square)](LICENSE)
 
 ## Вывод
@@ -15,8 +15,8 @@
 ╭─────────────────╮
 │ OS      iOS     │
 │ Shell   a-Shell │
-│ WM      iOS     │
-│ Uptime  22h 10m │
+│ WM      Unknown │
+│ Uptime  2h 10m  │
 ╰─────────────────╯
 
   ╭────────────╮
@@ -30,11 +30,21 @@
 
 ## Установка
 
+### Готовые релизы (рекомендуется)
+
+Скачай нужный файл со страницы [Releases](https://github.com/kyuuriq197/kyuuriqstats/releases):
+
+- **Windows:** скачай `.exe` и запусти в PowerShell / CMD (`kyuuriqstats.exe`).
+- **Linux:** скачай архив/файл из релиза, при необходимости дай права на запуск (`chmod +x kyuuriqstats`) и запускай `./kyuuriqstats` (или перенеси в `~/.local/bin`).
+
+### macOS / Termux / a-Shell (Python-установщик)
+
 ```sh
 curl -fsSL https://raw.githubusercontent.com/kyuuriq197/kyuuriqstats/main/install.sh | sh
 ```
 
-- **a-Shell / a-Shell mini (iOS):** если `kyuuriqstats` не подхватывается, запускай `python3 ~/Documents/bin/kyuuriqstats` или добавь `~/Documents/bin` в `PATH`:
+- **macOS:** скрипт ставит в `~/.local/bin/kyuuriqstats`.
+- **a-Shell / a-Shell mini (iOS):** если `kyuuriqstats` не найден, запускай `python3 ~/Documents/bin/kyuuriqstats` или добавь `~/Documents/bin` в `PATH`:
   ```sh
   echo 'export PATH="$HOME/Documents/bin:$PATH"' >> ~/.bashrc
   ```
@@ -50,7 +60,7 @@ curl -fsSL https://raw.githubusercontent.com/kyuuriq197/kyuuriqstats/main/instal
 | `kyuuriqstats --set-location <city>` | Сохранить город |
 | `kyuuriqstats --all` | Полный вывод |
 
-## Rust-версия
+## Сборка из исходников (Rust)
 
 ```sh
 cargo build --release
