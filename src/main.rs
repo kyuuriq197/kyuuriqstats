@@ -3,6 +3,7 @@ mod weather;
 use colored::*;
 use std::env;
 use std::path::Path;
+use std::process::ExitCode;
 use sysinfo::System;
 use unicode_width::UnicodeWidthStr;
 
@@ -76,7 +77,10 @@ fn get_shell() -> String {
 fn clean_os_name(name: &str) -> &str {
     let name = name.trim();
     let name = name.strip_prefix("Linux ").unwrap_or(name);
-    name.strip_suffix(" Linux").unwrap_or(name).trim()
+    let name = name.strip_suffix(" Linux").unwrap_or(name).trim();
+
+    // sysinfo reports the kernel name on macOS.
+    if name == "Darwin" { "macOS" } else { name }
 }
 
 fn get_uptime() -> String {
@@ -157,11 +161,19 @@ fn print_usage() {
     println!("  kyuuriqstats --all");
 }
 
-fn main() {
-    run();
+const EXIT_USAGE: u8 = 2;
+
+fn main() -> ExitCode {
+    // Old Windows consoles print raw escape codes unless VT processing is on.
+    #[cfg(windows)]
+    let _ = colored::control::set_virtual_terminal(true);
+
+    let code = run();
 
     #[cfg(windows)]
     wait_for_enter_if_standalone();
+
+    code
 }
 
 #[cfg(windows)]
@@ -186,7 +198,7 @@ fn wait_for_enter_if_standalone() {
     }
 }
 
-fn run() {
+fn run() -> ExitCode {
     let args: Vec<String> = env::args().collect();
 
     let mut show_stats = true;
@@ -215,18 +227,19 @@ fn run() {
                     println!();
                     println!("Example:");
                     println!("  kyuuriqstats --set-location Люберцы");
-                    return;
+                    return ExitCode::from(EXIT_USAGE);
                 }
 
                 let city = args[2..].join(" ");
 
                 match weather::set_location(&city) {
-                    Ok(()) => {
+                    Ok(saved) => {
                         println!(
                             "{} {}",
                             "Location saved:".green().bold(),
-                            city.white().bold()
+                            saved.white().bold()
                         );
+                        return ExitCode::SUCCESS;
                     }
 
                     Err(error) => {
@@ -234,7 +247,7 @@ fn run() {
                     }
                 }
 
-                return;
+                return ExitCode::FAILURE;
             }
 
             "--all" => {
@@ -244,13 +257,13 @@ fn run() {
 
             "--help" | "-h" => {
                 print_usage();
-                return;
+                return ExitCode::SUCCESS;
             }
 
             _ => {
                 println!("{}", "Unknown argument.".red().bold());
                 print_usage();
-                return;
+                return ExitCode::from(EXIT_USAGE);
             }
         }
     }
@@ -264,11 +277,17 @@ fn run() {
     }
 
     if show_weather {
-        match weather_city {
+        let ok = match weather_city {
             Some(city) => weather::print_weather(&city),
             None => weather::print_weather_auto(),
+        };
+
+        if !ok {
+            return ExitCode::FAILURE;
         }
     }
+
+    ExitCode::SUCCESS
 }
 
 #[cfg(test)]
@@ -303,6 +322,7 @@ mod tests {
         assert_eq!(clean_os_name("Linux Mint"), "Mint");
         assert_eq!(clean_os_name("Ubuntu"), "Ubuntu");
         assert_eq!(clean_os_name("Windows"), "Windows");
+        assert_eq!(clean_os_name("Darwin"), "macOS");
         assert_eq!(clean_os_name("Linux"), "Linux");
         assert_eq!(clean_os_name("Debian GNU/Linux"), "Debian GNU/Linux");
     }

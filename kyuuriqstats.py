@@ -19,7 +19,7 @@ import urllib.request
 from pathlib import Path
 from typing import Optional, Tuple
 
-VERSION = "0.2.5"
+VERSION = "0.2.6"
 REQUEST_TIMEOUT = 10
 USER_AGENT = f"kyuuriqstats/{VERSION}"
 
@@ -92,6 +92,23 @@ def config_dir() -> Path:
     raise RuntimeError("Could not determine the config directory")
 
 
+def setup_console() -> None:
+    # Redirected output may use an encoding without box-drawing characters.
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8")
+
+    # Old Windows consoles print raw escape codes unless VT processing is on.
+    if os.name == "nt":
+        import ctypes
+
+        kernel32 = ctypes.windll.kernel32
+        handle = kernel32.GetStdHandle(-11)  # STD_OUTPUT_HANDLE
+        mode = ctypes.c_ulong()
+        if kernel32.GetConsoleMode(handle, ctypes.byref(mode)):
+            kernel32.SetConsoleMode(handle, mode.value | 0x0004)
+
+
 def location_file() -> Path:
     cfg = config_dir()
     cfg.mkdir(parents=True, exist_ok=True)
@@ -156,31 +173,67 @@ def geocode(city: str) -> dict:
     raise RuntimeError(f"City '{city}' not found")
 
 
-def get_saved_location() -> Optional[str]:
+def format_location(loc: dict) -> str:
+    """File format: name, country, latitude, longitude, one per line."""
+    return f"{loc['name']}\n{loc.get('country') or ''}\n{loc['latitude']}\n{loc['longitude']}\n"
+
+
+def parse_location(text: str) -> Optional[dict]:
+    lines = [line.strip() for line in text.splitlines()]
+    if not lines or not lines[0]:
+        return None
+    loc = {"name": lines[0]}
+    try:
+        loc.update(country=lines[1], latitude=float(lines[2]), longitude=float(lines[3]))
+    except (IndexError, ValueError):
+        return {"name": lines[0]}  # old one-line format
+    return loc
+
+
+def get_saved_location() -> Optional[dict]:
     file = location_file()
     if not file.exists():
         return None
-    city = file.read_text(encoding="utf-8").strip()
-    return city if city else None
+    return parse_location(file.read_text(encoding="utf-8"))
 
 
 def set_location(city: str) -> str:
+    """Saves the location and returns a label describing what was found."""
     loc = geocode(city)
-    name = loc.get("name") or city
-    location_file().write_text(name, encoding="utf-8")
-    return name
+    loc["name"] = loc.get("name") or city
+    location_file().write_text(format_location(loc), encoding="utf-8")
+    country = loc.get("country")
+    return f"{loc['name']}, {country}" if country else loc["name"]
 
 
-def get_ip_location() -> str:
+def ip_place(data: dict) -> Optional[dict]:
+    name = (data.get("city") or "").strip()
+    if not name:
+        return None
+    try:
+        if data.get("latitude") is not None and data.get("longitude") is not None:
+            latitude, longitude = data["latitude"], data["longitude"]
+        else:
+            latitude, longitude = data["loc"].split(",")
+        return {
+            "name": name,
+            "country": data.get("country_name") or data.get("country"),
+            "latitude": float(latitude),
+            "longitude": float(longitude),
+        }
+    except (KeyError, ValueError, TypeError, AttributeError):
+        return {"name": name}
+
+
+def get_ip_location() -> dict:
     endpoints = ("https://ipapi.co/json/", "https://ipinfo.io/json")
     last_error: Optional[Exception] = None
 
     for url in endpoints:
         try:
-            data = http_get_json(url)
-            city = (data.get("city") or "").strip()
-            if city:
-                return city
+            place = ip_place(http_get_json(url))
+            if place:
+                return place
             last_error = RuntimeError("Could not determine city from IP")
         except (urllib.error.URLError, json.JSONDecodeError, TimeoutError, OSError) as exc:
             last_error = exc
@@ -188,8 +241,8 @@ def get_ip_location() -> str:
     raise last_error or RuntimeError("Could not determine city from IP")
 
 
-def get_weather(city: str) -> dict:
-    loc = geocode(city)
+def get_weather(place: dict) -> dict:
+    loc = place if "latitude" in place else geocode(place["name"])
     data = http_get_json(
         "https://api.open-meteo.com/v1/forecast",
         {
@@ -201,16 +254,20 @@ def get_weather(city: str) -> dict:
     )
     current = data["current"]
     return {
-        "location": loc.get("name", city),
+        "location": loc.get("name", place["name"]),
         "country": loc.get("country") or "Unknown",
         "temperature": float(current["temperature_2m"]),
         "condition": weather_condition(int(current["weather_code"])),
     }
 
 
-def print_weather(city: str) -> None:
+def print_weather(city: str) -> bool:
+    return print_place({"name": city})
+
+
+def print_place(place: dict) -> bool:
     try:
-        weather = get_weather(city)
+        weather = get_weather(place)
         temperature = f"{weather['temperature']:.1f}°C"
         lines = [
             weather["location"],
@@ -231,33 +288,34 @@ def print_weather(city: str) -> None:
                 + style("│", Color.BLUE)
             )
         print(style(f"  ╰{bar}╯", Color.BLUE))
+        return True
     except Exception as exc:
         print(style("   ╭─────────╮", Color.BLUE))
         print(style("   │ Weather │", Color.BLUE, Color.BOLD))
         print(style("   │  Error  │", Color.RED, Color.BOLD))
         print(style("   ╰─────────╯", Color.BLUE))
         print(f"Weather error: {exc}", file=sys.stderr)
+        return False
 
 
-def print_weather_auto() -> None:
+def print_weather_auto() -> bool:
     try:
         saved = get_saved_location()
         if saved:
-            print_weather(saved)
-            return
+            return print_place(saved)
     except Exception as exc:
         print(f"Location file error: {exc}", file=sys.stderr)
-        return
+        return False
 
     try:
-        city = get_ip_location()
-        print_weather(city)
+        return print_place(get_ip_location())
     except Exception as exc:
         print(style("   ╭──────────────╮", Color.BLUE))
         print(style("   │   Location   │", Color.BLUE, Color.BOLD))
         print(style("   │    Error     │", Color.RED, Color.BOLD))
         print(style("   ╰──────────────╯", Color.BLUE))
         print(f"Location error: {exc}", file=sys.stderr)
+        return False
 
 
 # ---------- System stats ----------
@@ -403,7 +461,8 @@ def print_usage() -> None:
 
 # ---------- CLI entry point ----------
 
-def main() -> None:
+def main() -> int:
+    setup_console()
     args = sys.argv[1:]
     show_stats = True
     show_weather = True
@@ -425,7 +484,7 @@ def main() -> None:
                 print()
                 print("Example:")
                 print("  kyuuriqstats --set-location Люберцы")
-                return
+                return 2
             city = " ".join(args[1:])
             try:
                 saved_name = set_location(city)
@@ -435,17 +494,18 @@ def main() -> None:
                 )
             except Exception as exc:
                 print(style("Location error:", Color.RED, Color.BOLD), exc, file=sys.stderr)
-            return
+                return 1
+            return 0
         elif flag == "--all":
             show_stats = True
             show_weather = True
         elif flag in ("--help", "-h"):
             print_usage()
-            return
+            return 0
         else:
             print(style("Unknown argument.", Color.RED, Color.BOLD))
             print_usage()
-            return
+            return 2
 
     if show_stats:
         print_stats()
@@ -454,11 +514,12 @@ def main() -> None:
         print()
 
     if show_weather:
-        if weather_city:
-            print_weather(weather_city)
-        else:
-            print_weather_auto()
+        ok = print_weather(weather_city) if weather_city else print_weather_auto()
+        if not ok:
+            return 1
+
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

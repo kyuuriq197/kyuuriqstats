@@ -25,6 +25,68 @@ struct Location {
 #[derive(Deserialize)]
 struct IpLocation {
     city: Option<String>,
+    // ipapi.co
+    latitude: Option<f64>,
+    longitude: Option<f64>,
+    country_name: Option<String>,
+    // ipinfo.io: "lat,lon" and a country code
+    loc: Option<String>,
+    country: Option<String>,
+}
+
+/// Either exact coordinates, or only a city name that still has to be geocoded
+/// (old config files and IP services without coordinates).
+enum Place {
+    Exact(Location),
+    Name(String),
+}
+
+fn ip_place(ip: IpLocation) -> Option<Place> {
+    let name = ip.city.filter(|city| !city.trim().is_empty())?;
+
+    let coordinates = ip.latitude.zip(ip.longitude).or_else(|| {
+        let (lat, lon) = ip.loc.as_deref()?.split_once(',')?;
+        Some((lat.trim().parse().ok()?, lon.trim().parse().ok()?))
+    });
+
+    Some(match coordinates {
+        Some((latitude, longitude)) => Place::Exact(Location {
+            latitude,
+            longitude,
+            name,
+            country: ip.country_name.or(ip.country),
+        }),
+        None => Place::Name(name),
+    })
+}
+
+/// File format: name, country, latitude, longitude, one per line.
+fn format_location(location: &Location) -> String {
+    format!(
+        "{}\n{}\n{}\n{}\n",
+        location.name,
+        location.country.as_deref().unwrap_or(""),
+        location.latitude,
+        location.longitude
+    )
+}
+
+fn parse_location(text: &str) -> Option<Place> {
+    let mut lines = text.lines().map(str::trim);
+    let name = lines.next().filter(|name| !name.is_empty())?.to_string();
+    let country = lines.next().filter(|country| !country.is_empty());
+    let latitude = lines.next().and_then(|value| value.parse().ok());
+    let longitude = lines.next().and_then(|value| value.parse().ok());
+
+    Some(match latitude.zip(longitude) {
+        Some((latitude, longitude)) => Place::Exact(Location {
+            latitude,
+            longitude,
+            name,
+            country: country.map(str::to_string),
+        }),
+        None => Place::Name(name),
+    })
 }
 
 #[derive(Deserialize)]
@@ -121,20 +183,29 @@ fn geocode(client: &reqwest::blocking::Client, city: &str) -> Result<Location, B
     Err(format!("City '{}' not found", city).into())
 }
 
-pub fn set_location(city: &str) -> Result<(), Box<dyn Error>> {
+/// Saves the location and returns a label describing what was found.
+pub fn set_location(city: &str) -> Result<String, Box<dyn Error>> {
     let client = http_client()?;
 
     let location = geocode(&client, city)?;
 
     let file = location_file()?;
 
-    fs::write(&file, &location.name)?;
+    fs::write(&file, format_location(&location))?;
 
-    Ok(())
+    Ok(match &location.country {
+        Some(country) => format!("{}, {}", location.name, country),
+        None => location.name,
+    })
 }
 
-pub fn print_weather(city: &str) {
-    match get_weather(city) {
+/// Returns `false` if the weather could not be shown.
+pub fn print_weather(city: &str) -> bool {
+    print_place(Place::Name(city.to_string()))
+}
+
+fn print_place(place: Place) -> bool {
+    match get_weather(place) {
         Ok(weather) => {
             let country = weather.country.as_deref().unwrap_or("Unknown");
             let temperature = format!("{:.1}°C", weather.temperature);
@@ -173,6 +244,7 @@ pub fn print_weather(city: &str) {
             }
 
             println!("{}", format!("  ╰{}╯", bar).blue());
+            true
         }
 
         Err(error) => {
@@ -182,18 +254,17 @@ pub fn print_weather(city: &str) {
             println!("{}", "   ╰─────────╯".blue());
 
             eprintln!("Weather error: {}", error);
+            false
         }
     }
 }
 
-pub fn print_weather_auto() {
+pub fn print_weather_auto() -> bool {
     match get_saved_location() {
-        Ok(Some(city)) => {
-            print_weather(&city);
-        }
+        Ok(Some(place)) => print_place(place),
 
         Ok(None) => match get_ip_location() {
-            Ok(city) => print_weather(&city),
+            Ok(place) => print_place(place),
 
             Err(error) => {
                 println!("{}", "   ╭──────────────╮".blue());
@@ -202,33 +273,28 @@ pub fn print_weather_auto() {
                 println!("{}", "   ╰──────────────╯".blue());
 
                 eprintln!("Location error: {}", error);
+                false
             }
         },
 
         Err(error) => {
             eprintln!("Location file error: {}", error);
+            false
         }
     }
 }
 
-fn get_saved_location() -> Result<Option<String>, Box<dyn Error>> {
+fn get_saved_location() -> Result<Option<Place>, Box<dyn Error>> {
     let file = location_file()?;
 
     if !file.exists() {
         return Ok(None);
     }
 
-    let city = fs::read_to_string(file)?;
-    let city = city.trim();
-
-    if city.is_empty() {
-        return Ok(None);
-    }
-
-    Ok(Some(city.to_string()))
+    Ok(parse_location(&fs::read_to_string(file)?))
 }
 
-fn get_ip_location() -> Result<String, Box<dyn Error>> {
+fn get_ip_location() -> Result<Place, Box<dyn Error>> {
     let client = http_client()?;
     let endpoints = ["https://ipapi.co/json/", "https://ipinfo.io/json"];
     let mut last_error: Option<Box<dyn Error>> = None;
@@ -241,8 +307,8 @@ fn get_ip_location() -> Result<String, Box<dyn Error>> {
 
         match response {
             Ok(response) => match response.json::<IpLocation>() {
-                Ok(location) => match location.city.filter(|city| !city.trim().is_empty()) {
-                    Some(city) => return Ok(city),
+                Ok(location) => match ip_place(location) {
+                    Some(place) => return Ok(place),
                     None => last_error = Some("Could not determine city from IP".into()),
                 },
                 Err(error) => last_error = Some(Box::new(error)),
@@ -254,10 +320,13 @@ fn get_ip_location() -> Result<String, Box<dyn Error>> {
     Err(last_error.unwrap_or_else(|| "Could not determine city from IP".into()))
 }
 
-fn get_weather(city: &str) -> Result<Weather, Box<dyn Error>> {
+fn get_weather(place: Place) -> Result<Weather, Box<dyn Error>> {
     let client = http_client()?;
 
-    let location = geocode(&client, city)?;
+    let location = match place {
+        Place::Exact(location) => location,
+        Place::Name(city) => geocode(&client, &city)?,
+    };
 
     let weather = client
         .get("https://api.open-meteo.com/v1/forecast")
@@ -297,6 +366,45 @@ fn weather_condition(code: u8) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn saved_location_keeps_coordinates() {
+        let saved = format_location(&Location {
+            latitude: 39.8,
+            longitude: -89.64,
+            name: "Springfield".to_string(),
+            country: Some("United States".to_string()),
+        });
+
+        let Some(Place::Exact(location)) = parse_location(&saved) else {
+            panic!("expected exact location");
+        };
+        assert_eq!((location.latitude, location.longitude), (39.8, -89.64));
+        assert_eq!(location.country.as_deref(), Some("United States"));
+    }
+
+    #[test]
+    fn old_location_file_is_still_read() {
+        assert!(matches!(parse_location("Люберцы"), Some(Place::Name(n)) if n == "Люберцы"));
+        assert!(parse_location("  \n").is_none());
+    }
+
+    #[test]
+    fn ipinfo_coordinates_are_used() {
+        let ip = ipinfo_reply("10.5, 20.25");
+        assert!(matches!(ip_place(ip), Some(Place::Exact(l)) if l.longitude == 20.25));
+    }
+
+    fn ipinfo_reply(loc: &str) -> IpLocation {
+        IpLocation {
+            city: Some("X".to_string()),
+            latitude: None,
+            longitude: None,
+            country_name: None,
+            loc: Some(loc.to_string()),
+            country: None,
+        }
+    }
 
     #[test]
     fn weather_condition_maps_codes() {
